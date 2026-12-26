@@ -32,6 +32,15 @@ export function toJPY(amount, fromCurrency, settings) {
   return Math.round(Number(amount) / rate.rate)
 }
 
+// 录入金额（录入货币）→ 入库 JPY；保留 0，过滤空值 / 非法值
+export function toStoredAmount(value, currency, settings) {
+  if (value === '' || value == null) return null
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return null
+  if (currency === 'JPY') return amount
+  return amount === 0 ? 0 : toJPY(amount, currency, settings)
+}
+
 // JPY金额 → 指定录入货币（编辑既有记录时使用）
 export function fromJPY(amount, toCurrency, settings) {
   if (amount == null || amount === '') return ''

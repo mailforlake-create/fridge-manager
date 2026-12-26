@@ -6,7 +6,7 @@ import { recognizeReceipt, recognizeReceiptItem } from '../lib/aiRecognition'
 import { mergeRecognizedReceiptItem } from '../lib/receiptItem'
 import { FOOD_CATEGORIES as DEFAULT_FOOD_CATS, DAILY_CATEGORIES as DEFAULT_DAILY_CATS, UNITS as DEFAULT_UNITS } from '../lib/categories'
 import { useSettings } from '../context/SettingsContext'
-import { formatAmount, getCurrencySymbol, toJPY } from '../lib/currency'
+import { formatAmount, fromJPY, getCurrencySymbol, toJPY, toStoredAmount } from '../lib/currency'
 import { formatDecimal } from '../lib/format'
 
 function calcExpiry(mfgDate, shelfDays) {
@@ -374,10 +374,7 @@ const isDailyCategory = (category) => DAILY_CATS.includes(category)
   }
 
   function toStoredPurchaseItemPrice(price) {
-    if (price === '' || price == null) return null
-    const numericPrice = Number(price)
-    if (!Number.isFinite(numericPrice)) return null
-    return currency === 'JPY' ? numericPrice : toJPY(numericPrice, currency, settings)
+    return toStoredAmount(price, currency, settings)
   }
 
   async function handleFile(file) {
@@ -801,6 +798,8 @@ function ManualReceiptModal({ onClose, onSaved, initialData }) {
   const UNITS = settings.food_units?.length ? settings.food_units : DEFAULT_UNITS
   const FOOD_CATS = settings.food_categories?.length ? settings.food_categories : DEFAULT_FOOD_CATS
   const DAILY_CATS = settings.daily_categories?.length ? settings.daily_categories : DEFAULT_DAILY_CATS
+  const [currency, setCurrency] = useState(initialData?.currency || 'JPY')
+  const currencySymbol = getCurrencySymbol(currency, settings)
   const [header, setHeader] = useState(() => ({
     store_name: initialData?.store_name || '',
     store_name_original: initialData?.store_name_original || '',
@@ -885,13 +884,17 @@ function ManualReceiptModal({ onClose, onSaved, initialData }) {
 
     setSaving(true)
     try {
+      const originalAmount = header.total_amount !== '' ? Number(header.total_amount) : null
+      const jpyAmount = toStoredAmount(header.total_amount, currency, settings)
       const { data: history, error: historyError } = await supabase
         .from('purchase_history')
         .insert({
           store_name: header.store_name,
           store_name_original: header.store_name_original || null,
           purchased_at: header.purchased_at,
-          total_amount: header.total_amount !== '' ? Number(header.total_amount) : null
+          total_amount: jpyAmount,
+          original_amount: currency !== 'JPY' ? originalAmount : null,
+          currency: currency
         })
         .select().single()
 
@@ -907,8 +910,8 @@ function ManualReceiptModal({ onClose, onSaved, initialData }) {
         category: item.category || null,
         quantity: Number(item.quantity) || 1,
         unit: item.unit || '个',
-        price: item.price !== '' ? Number(item.price) : null,
-        original_price: item.original_price !== '' ? Number(item.original_price) : null,
+        price: toStoredAmount(item.price, currency, settings),
+        original_price: toStoredAmount(item.original_price, currency, settings),
         is_discount: item.is_discount,
         discount_info: item.discount_info || null,
         memo: item.memo || null,
@@ -1045,6 +1048,14 @@ function ManualReceiptModal({ onClose, onSaved, initialData }) {
                 onChange={e => setHeader(h => ({ ...h, store_name_original: e.target.value }))}
                 placeholder="例：ロピア" />
             </div>
+            <div>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 3 }}>录入货币</div>
+              <select style={field} value={currency} onChange={e => setCurrency(e.target.value)}>
+                {(settings.exchange_rates || []).map(r => (
+                  <option key={r.to} value={r.to}>{r.label}（{r.to}）</option>
+                ))}
+              </select>
+            </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 3 }}>购买日期*</div>
@@ -1052,7 +1063,7 @@ function ManualReceiptModal({ onClose, onSaved, initialData }) {
                   onChange={e => setHeader(h => ({ ...h, purchased_at: e.target.value }))} />
               </div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 3 }}>合计金额（¥）</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 3 }}>合计金额（{currencySymbol} {currency}）</div>
                 <input style={field} type="number" value={header.total_amount}
                   onChange={e => setHeader(h => ({ ...h, total_amount: e.target.value }))}
                   placeholder="可选" />
@@ -1127,14 +1138,14 @@ function ManualReceiptModal({ onClose, onSaved, initialData }) {
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>实付价格</div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>实付价格（{currencySymbol} {currency}）</div>
                     <input style={smallField} type="number" value={item.price}
-                      onChange={e => setItemField(i, 'price', e.target.value)} placeholder="¥" />
+                      onChange={e => setItemField(i, 'price', e.target.value)} placeholder={currencySymbol} />
                   </div>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>原价</div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>原价（{currencySymbol} {currency}）</div>
                     <input style={smallField} type="number" value={item.original_price}
-                      onChange={e => setItemField(i, 'original_price', e.target.value)} placeholder="¥" />
+                      onChange={e => setItemField(i, 'original_price', e.target.value)} placeholder={currencySymbol} />
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1763,12 +1774,16 @@ const isDailyCategory = (category) => DAILY_CATS.includes(category)
   function copyPurchaseHistory(record) {
     const sourceDate = record.purchased_at || record.created_at?.split('T')[0] || '无日期'
     const sourceItems = (record.purchase_items || []).filter(item => item.name_zh?.trim())
+    const currency = record.currency || 'JPY'
     setCopySource({
       sourceLabel: `${record.store_name || '未知商家'}（${sourceDate}）`,
       store_name: record.store_name || '',
       store_name_original: record.store_name_original || '',
       purchased_at: new Date().toISOString().split('T')[0],
-      total_amount: record.total_amount ?? '',
+      currency,
+      total_amount: currency === 'JPY'
+        ? (record.total_amount ?? '')
+        : (record.original_amount ?? fromJPY(record.total_amount, currency, settings)),
       items: sourceItems.map(item => {
         const isDaily = isDailyCategory(item.category)
         return {
@@ -1778,8 +1793,8 @@ const isDailyCategory = (category) => DAILY_CATS.includes(category)
           category: item.category || '',
           quantity: Number(item.quantity) || 1,
           unit: item.unit || '个',
-          price: item.price ?? '',
-          original_price: item.original_price ?? '',
+          price: item.price == null ? '' : fromJPY(item.price, currency, settings),
+          original_price: item.original_price == null ? '' : fromJPY(item.original_price, currency, settings),
           is_discount: !!item.is_discount,
           discount_info: item.discount_info || '',
           memo: item.memo || '',
