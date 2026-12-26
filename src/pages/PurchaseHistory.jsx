@@ -1247,19 +1247,27 @@ const isDailyCategory = (category) => DAILY_CATS.includes(category)
   async function fetchHistory() {
     setLoading(true)
     // 拆嵌套：先查主表（裁剪无用字段），再用 IN 批量查明细（走 idx_purchase_items_history_id 索引）
-    const { data: historyData, error } = await supabase
-      .from('purchase_history')
-      .select('id, store_name, store_name_original, purchased_at, created_at, total_amount, currency, original_amount')
-      .order('purchased_at', { ascending: false, nullsFirst: false })
-
-    if (error) {
-      console.warn('Failed to fetch purchase history:', error)
-      setHistory([])
-      setLoading(false)
-      return
+    // 分页拉取全量：规避 PostgREST 默认 max_rows=1000 的静默截断
+    const PAGE_SIZE = 1000
+    const records = []
+    let from = 0
+    while (true) {
+      const { data, error } = await supabase
+        .from('purchase_history')
+        .select('id, store_name, store_name_original, purchased_at, created_at, total_amount, currency, original_amount')
+        .order('purchased_at', { ascending: false, nullsFirst: false })
+        .order('id', { ascending: false }) // 分页稳定的 tiebreaker，避免跨页重复/漏行
+        .range(from, from + PAGE_SIZE - 1)
+      if (error) {
+        console.warn('Failed to fetch purchase history:', error)
+        break
+      }
+      if (!data || data.length === 0) break
+      records.push(...data)
+      if (data.length < PAGE_SIZE) break // 不足一页说明已取完
+      from += PAGE_SIZE
     }
 
-    const records = historyData || []
     const itemsByHistoryId = new Map()
     if (records.length) {
       const historyIds = records.map(r => r.id)

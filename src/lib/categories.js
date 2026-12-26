@@ -27,3 +27,14 @@ export const DAILY_LOCATIONS = [
 export function isDailyCategory(category) {
   return DAILY_CATEGORIES.includes(category)
 }
+
+// 库存列表里当前真正看得到的分类（默认排除已用完/已使用完的物品），
+// 避免分类筛选标签里出现点进去什么都没有的空分类
+export function getAvailableCategories(items, { showConsumed = false } = {}) {
+  return [...new Set(
+    (items || [])
+      .filter(item => showConsumed || (item.quantity || 0) > (item.consumed_quantity || 0))
+      .map(item => item.category)
+      .filter(Boolean)
+  )]
+}

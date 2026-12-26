@@ -1,11 +1,11 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import IngredientCard from '../components/IngredientCard'
 import ConfirmModal from '../components/ConfirmModal'
 import { collectConsumptionImpact, removeConsumptionDetails } from '../lib/diningStock'
 import DailyItems from './DailyItems'
 import { recognizePhoto, callAI } from '../lib/aiRecognition'
-import { FOOD_CATEGORIES as DEFAULT_FOOD_CATS, UNITS as DEFAULT_UNITS, LOCATIONS as DEFAULT_LOCATIONS } from '../lib/categories'
+import { FOOD_CATEGORIES as DEFAULT_FOOD_CATS, UNITS as DEFAULT_UNITS, LOCATIONS as DEFAULT_LOCATIONS, getAvailableCategories } from '../lib/categories'
 import { useSettings } from '../context/SettingsContext'
 
 const EMPTY_FORM = {
@@ -463,7 +463,15 @@ export default function Fridge() {
     else setItems(items.map(i => i.id === updated.id ? updated : i))
   }
 
-  const categories = ['all', ...new Set(items.map(i => i.category).filter(Boolean))]
+  // 分类标签只取当前列表可见的物品（默认排除已食用完的），避免出现点进去是空的标签
+  const categories = useMemo(
+    () => ['all', ...getAvailableCategories(items, { showConsumed })],
+    [items, showConsumed]
+  )
+  // 选中的分类消失后（刚吃完最后一件 / 取消勾选「显示已食用物品」）自动回到「全部」
+  useEffect(() => {
+    if (filter !== 'all' && !categories.includes(filter)) setFilter('all')
+  }, [categories, filter])
   const filtered = items.filter(i => {
     const matchCat = filter === 'all' || i.category === filter
     const matchSearch = !search ||

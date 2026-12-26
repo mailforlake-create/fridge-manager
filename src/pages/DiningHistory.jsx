@@ -1988,20 +1988,29 @@ export default function DiningHistory() {
 
   async function fetchRecords() {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('dining_history')
-      .select(DINING_HISTORY_SELECT)
-      .order('dined_at', { ascending: false })
-      .order('created_at', { ascending: false })
-
-    if (error) {
-      console.warn('Failed to fetch dining records:', error)
-      setRecords([])
-      setLoading(false)
-      return
+    // 分页拉取全量：规避 PostgREST 默认 max_rows=1000 的静默截断
+    const PAGE_SIZE = 1000
+    const all = []
+    let from = 0
+    while (true) {
+      const { data, error } = await supabase
+        .from('dining_history')
+        .select(DINING_HISTORY_SELECT)
+        .order('dined_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false }) // 分页稳定的 tiebreaker，避免跨页重复/漏行
+        .range(from, from + PAGE_SIZE - 1)
+      if (error) {
+        console.warn('Failed to fetch dining records:', error)
+        break
+      }
+      if (!data || data.length === 0) break
+      all.push(...data)
+      if (data.length < PAGE_SIZE) break // 不足一页说明已取完
+      from += PAGE_SIZE
     }
 
-    const enriched = await hydrateDiningItems(data || [])
+    const enriched = await hydrateDiningItems(all)
     setRecords(enriched)
     if (enriched?.length) await fetchPhotos(enriched.map(r => r.id))
     setLoading(false)
